@@ -1,0 +1,57 @@
+name: TV app
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Unpack the newest zip
+        run: |
+          best=""
+          when=0
+          for z in *.zip; do
+            [ -f "$z" ] || continue
+            t=$(git log -1 --format=%ct -- "$z")
+            if [ "$t" -gt "$when" ]; then when=$t; best="$z"; fi
+          done
+          mkdir src
+          if [ -n "$best" ]; then
+            echo "Building $best"
+            unzip -q "$best" -d src
+          else
+            mkdir src/my_player
+            git archive HEAD | tar -x -C src/my_player
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+      - name: Create the Android project
+        working-directory: src/my_player
+        run: |
+          rm -rf pubspec.yaml pubspec.lock .dart_tool android
+          flutter create --platforms=android --project-name my_player .
+          # The built-in browser is Windows only
+          cp fallback/setup_view.dart lib/setup_view.dart
+          flutter pub add http shared_preferences media_kit media_kit_video media_kit_libs_video url_launcher path_provider
+          python3 tools/android_tv.py
+          # The same signing key every time, so updates install over the old app
+          mkdir -p ~/.android
+          cp branding/android/debug.keystore ~/.android/debug.keystore
+      - name: Build
+        working-directory: src/my_player
+        run: |
+          flutter build apk --release --dart-define=TV=true
+          cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/Harnov-TV.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Harnov-TV
+          path: Harnov-TV.apk
